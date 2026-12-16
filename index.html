@@ -553,7 +553,8 @@ details.acc .acc-body {
         • Wajib melampirkan foto nota asli (maks. 10 foto).
       </div>
       <label>Pilih Riwayat Dinas Luar (Maks 2 × 24 jam)</label>
-      <select id="rbDinasLuar"></select>
+      <select id="rbDinasLuar" onchange="onPilihDinasLuarRB()"></select>
+      <div id="rbDlDetail" class="rule-box hidden" style="margin-top:8px;"></div>
       <label>Keterangan Dinas Luar</label>
       <textarea id="rbKet" placeholder="Rincian keperluan dinas luar..."></textarea>
       <label>Total Nominal (Rp)</label>
@@ -1229,6 +1230,55 @@ function schedulePoll() {
   }, state.pollMs + jitter);
 }
 
+function onPilihDinasLuarRB(isInit) {
+  const idDL = document.getElementById('rbDinasLuar').value;
+  const detailEl = document.getElementById('rbDlDetail');
+  const ketEl = document.getElementById('rbKet');
+  const nomEl = document.getElementById('rbNominal');
+  const d = state.dashboard;
+  const list = (d && d.riwayat && (d.riwayat.dinasLuar24Jam || d.riwayat.dinasLuar)) || [];
+  const item = list.find(r => String(r.ID_PENGAJUAN) === String(idDL));
+
+  if (!item) {
+    detailEl.classList.add('hidden');
+    detailEl.innerHTML = '';
+    return;
+  }
+
+  const totalPeng = Number(item.TOTAL_PENGELUARAN) || 0;
+  const jmlOp = Number(item.JML_OPERASIONAL) || 0;
+
+  let html = `<strong>Detail Dinas Luar Terpilih:</strong><br>`;
+  html += `• <strong>Ruas:</strong> ${esc(item.NAMA_RUAS)} (${esc(item.KECAMATAN)})<br>`;
+  if (item.JENIS_LAPORAN) html += `• <strong>Jenis:</strong> ${esc(item.JENIS_LAPORAN)}<br>`;
+  if (item.DINAS_TERKAIT) html += `• <strong>Dinas:</strong> ${esc(item.DINAS_TERKAIT)}<br>`;
+  if (item.KENDARAAN) html += `• <strong>Kendaraan:</strong> ${esc(item.KENDARAAN)}<br>`;
+  if (item.PENDAMPING_DINAS) html += `• <strong>Pendamping Dinas:</strong> ${esc(item.PENDAMPING_DINAS)}<br>`;
+  if (item.KARYAWAN_PENDAMPING) html += `• <strong>Karyawan Pendamping:</strong> ${esc(item.KARYAWAN_PENDAMPING)}<br>`;
+  if (jmlOp > 0) html += `• <strong>Dana Operasional:</strong> Rp ${jmlOp.toLocaleString('id-ID')}<br>`;
+  if (item.RINCIAN_PENGELUARAN) html += `• <strong>Rincian Pengeluaran:</strong> ${esc(item.RINCIAN_PENGELUARAN)}<br>`;
+  if (totalPeng > 0) html += `• <strong>Total Pengeluaran:</strong> Rp ${totalPeng.toLocaleString('id-ID')}<br>`;
+  if (item.KETERANGAN) html += `• <strong>Catatan Lapangan:</strong> ${esc(item.KETERANGAN)}`;
+
+  detailEl.innerHTML = html;
+  detailEl.classList.remove('hidden');
+
+  if (!isInit || !ketEl.value.trim()) {
+    const parts = [
+      item.JENIS_LAPORAN ? `[${item.JENIS_LAPORAN}]` : '',
+      item.NAMA_RUAS,
+      item.KECAMATAN ? `(${item.KECAMATAN})` : '',
+      item.RINCIAN_PENGELUARAN ? `— ${item.RINCIAN_PENGELUARAN}` : '',
+      item.KETERANGAN ? `— ${item.KETERANGAN}` : ''
+    ].filter(Boolean);
+    ketEl.value = parts.join(' ');
+  }
+
+  if (!isInit || !nomEl.value.trim()) {
+    nomEl.value = totalPeng > 0 ? totalPeng : '';
+  }
+}
+
 function populateUI(d) {
   const keep = ['dlJenis', 'dlDinas', 'dlKendaraan', 'rbDinasLuar'].map(id => [id, document.getElementById(id).value]);
   document.getElementById('listRuas').innerHTML = (d.dropdowns.ruasList || []).map(r => `<option value="${esc(r)}">`).join('');
@@ -1243,6 +1293,7 @@ function populateUI(d) {
     const el = document.getElementById(id);
     if (v && Array.from(el.options).some(o => o.value === v)) el.value = v;
   });
+  onPilihDinasLuarRB(true);
 
   const appEl = document.getElementById('approvalList');
   if (!d.approvalList || !d.approvalList.length) {
@@ -1720,3 +1771,52 @@ window.addEventListener('offline', () => {
 </script>
 </body>
 </html>
+2. sw.js (Lengkap — naikkan cache ke v1.0.7)
+Copy-paste ke file sw.js di GitHub agar browser otomatis mengambil versi index.html terbaru:
+const CACHE_NAME = 'portal-karyawan-v1.0.7'; // naikkan angka ini setiap rilis frontend
+const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
+
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(c => Promise.allSettled(ASSETS.map(a => c.add(a))))
+  );
+});
+
+self.addEventListener('message', event => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+function networkFirst(req) {
+  const net = fetch(req, { cache: 'no-cache' }).then(resp => {
+    if (resp && resp.ok && resp.type === 'basic') {
+      const clone = resp.clone();
+      caches.open(CACHE_NAME).then(c => c.put(req, clone)).catch(() => {});
+    }
+    return resp;
+  });
+  net.catch(() => {});
+  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000));
+  return Promise.race([net, timeout]).catch(() =>
+    caches.match(req, { ignoreSearch: true }).then(hit =>
+      hit || (req.mode === 'navigate' ? caches.match('./index.html') : Response.error())
+    )
+  );
+}
+
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  event.respondWith(networkFirst(req));
+});
